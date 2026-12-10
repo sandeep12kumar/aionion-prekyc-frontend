@@ -5,6 +5,10 @@ import { startEsign, getEsignStatus } from '../lib/api.js'
 
 const POLL_MS = 3000
 const MAX_POLLS = 60 // ~3 minutes
+// While Setu still reports the signer as "pending" after this many polls
+// (~15 s — enough for a client who really just signed to be finalised), offer
+// a "Continue signing" button instead of making them wait out MAX_POLLS.
+const RESIGN_AFTER_POLLS = 5
 
 export default function EsignStep({ applicationId, onNext, esignReturn = false }) {
   // No review/PDF-preview screen — that was only ever for internal QA to
@@ -13,6 +17,9 @@ export default function EsignStep({ applicationId, onNext, esignReturn = false }
   // (coming back from Setu) goes straight into polling.
   const [state, setState] = useState(esignReturn ? 'polling' : 'starting') // starting|polling|failed
   const [error, setError] = useState('')
+  // True when Setu says the signer has NOT signed yet (status still "pending"),
+  // so the client can go back to the Setu signing page right away.
+  const [canResign, setCanResign] = useState(false)
   const pollRef = useRef(null)
   const pollCount = useRef(0)
   const startedRef = useRef(false)
@@ -41,6 +48,11 @@ export default function EsignStep({ applicationId, onNext, esignReturn = false }
         setState('failed')
       } else {
         pollCount.current += 1
+        // A raw status that is not "...pending" (e.g. Setu says complete but is
+        // still attaching the signer's name) means signing happened — keep
+        // waiting and do not offer to restart it.
+        const notSignedYet = /pending/i.test(String(res.rawStatus || '')) || !res.rawStatus
+        setCanResign(notSignedYet && pollCount.current >= RESIGN_AFTER_POLLS)
         if (pollCount.current >= MAX_POLLS) {
           stopPolling()
           setError('Still waiting for Setu to confirm your signature. Please retry in a moment.')
@@ -93,6 +105,7 @@ export default function EsignStep({ applicationId, onNext, esignReturn = false }
 
   const startFlow = useCallback(async () => {
     setError('')
+    setCanResign(false)
     const locPromise = getLocation()
     setState('starting')
     try {
@@ -132,6 +145,20 @@ export default function EsignStep({ applicationId, onNext, esignReturn = false }
             ? 'Securely handing you over to Setu Aadhaar eSign.'
             : 'Setu is finalising your Aadhaar signature on every page. This can take a few seconds.'}
         </p>
+        {state === 'polling' && canResign && (
+          <div className="mt-6 w-full max-w-xs">
+            <p className="text-xs text-ink-muted">
+              Haven&apos;t completed the Aadhaar signing yet? Setu has not received your signature.
+            </p>
+            <button
+              type="button"
+              onClick={startFlow}
+              className="mt-3 w-full rounded-xl bg-brand-bright py-3 font-display text-sm font-bold tracking-wide text-white shadow-[0_14px_34px_-12px_rgba(0,35,255,0.4)] transition-[transform,filter] hover:brightness-110 active:scale-[0.99]"
+            >
+              Continue signing
+            </button>
+          </div>
+        )}
       </div>
     )
   }
