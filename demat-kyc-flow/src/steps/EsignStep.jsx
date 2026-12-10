@@ -9,6 +9,7 @@ const MAX_POLLS = 60 // ~3 minutes
 // (~15 s — enough for a client who really just signed to be finalised), offer
 // a "Continue signing" button instead of making them wait out MAX_POLLS.
 const RESIGN_AFTER_POLLS = 5
+const COMPLETED_RAW = new Set(['completed', 'signed', 'success', 'approved', 'done', 'sign_complete', 'esigned'])
 
 export default function EsignStep({ applicationId, onNext, esignReturn = false }) {
   // No review/PDF-preview screen — that was only ever for internal QA to
@@ -48,11 +49,13 @@ export default function EsignStep({ applicationId, onNext, esignReturn = false }
         setState('failed')
       } else {
         pollCount.current += 1
-        // A raw status that is not "...pending" (e.g. Setu says complete but is
-        // still attaching the signer's name) means signing happened — keep
-        // waiting and do not offer to restart it.
-        const notSignedYet = /pending/i.test(String(res.rawStatus || '')) || !res.rawStatus
-        setCanResign(notSignedYet && pollCount.current >= RESIGN_AFTER_POLLS)
+        // Setu's pre-signing states are "sign_pending" / "sign_initiated" etc.
+        // Only a completion-type raw status (Setu says it is done but is still
+        // attaching the signer's name — mirrors COMPLETED in the backend's
+        // esignService.js) means signing happened: keep waiting and do not
+        // offer to restart it. Anything else = not signed yet.
+        const signingDone = COMPLETED_RAW.has(String(res.rawStatus || '').trim().toLowerCase())
+        setCanResign(!signingDone && pollCount.current >= RESIGN_AFTER_POLLS)
         if (pollCount.current >= MAX_POLLS) {
           stopPolling()
           setError('Still waiting for Setu to confirm your signature. Please retry in a moment.')
